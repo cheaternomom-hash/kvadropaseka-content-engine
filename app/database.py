@@ -3,6 +3,8 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
+from app.statuses import DraftStatus, transition_status
+
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -113,13 +115,24 @@ class Database:
             return [dict(row) for row in rows]
 
     def record_transition(self, draft_id: int, from_status: str | None, to_status: str, actor: str | None = None, comment: str | None = None) -> int:
+        """Validate and persist a status change plus its audit record."""
         with self.connect() as connection:
+            row = connection.execute("SELECT status FROM drafts WHERE id = ?", (draft_id,)).fetchone()
+            if row is None:
+                raise ValueError(f"Draft not found: {draft_id}")
+
+            current = DraftStatus(row["status"])
+            if from_status is not None and DraftStatus(from_status) != current:
+                raise ValueError(
+                    f"Draft {draft_id} has status {current.value}, not {from_status}"
+                )
+            target = transition_status(current, to_status)
             cursor = connection.execute(
                 "INSERT INTO approvals (draft_id, from_status, to_status, actor, comment) VALUES (?, ?, ?, ?, ?)",
-                (draft_id, from_status, to_status, actor, comment),
+                (draft_id, current.value, target.value, actor, comment),
             )
             connection.execute(
                 "UPDATE drafts SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                (to_status, draft_id),
+                (target.value, draft_id),
             )
             return int(cursor.lastrowid)
