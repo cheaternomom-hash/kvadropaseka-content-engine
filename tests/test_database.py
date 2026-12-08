@@ -3,6 +3,7 @@ import sqlite3
 import pytest
 
 from app.database import Database
+from app.statuses import InvalidStatusTransition
 
 
 def test_initialize_and_create_draft(tmp_path):
@@ -31,3 +32,36 @@ def test_foreign_keys_are_enabled(tmp_path):
     db.initialize()
     with pytest.raises(sqlite3.IntegrityError):
         db.create_draft(99999, "Без пакета", "Текст")
+
+
+def test_database_rejects_invalid_status_transition(tmp_path):
+    db = Database(tmp_path / "test.sqlite3")
+    db.initialize()
+    package_id = db.create_package("Посты")
+    draft_id = db.create_draft(package_id, "Пост", "Черновик")
+
+    with pytest.raises(InvalidStatusTransition):
+        db.record_transition(draft_id, "draft", "approved", actor="owner")
+
+    assert db.get_draft(draft_id)["status"] == "draft"
+
+
+def test_database_records_valid_status_transition(tmp_path):
+    db = Database(tmp_path / "test.sqlite3")
+    db.initialize()
+    package_id = db.create_package("Посты")
+    draft_id = db.create_draft(package_id, "Пост", "Черновик")
+
+    db.record_transition(draft_id, "draft", "in_review", actor="owner")
+
+    assert db.get_draft(draft_id)["status"] == "in_review"
+
+
+def test_database_rejects_stale_from_status(tmp_path):
+    db = Database(tmp_path / "test.sqlite3")
+    db.initialize()
+    package_id = db.create_package("Посты")
+    draft_id = db.create_draft(package_id, "Пост", "Черновик")
+
+    with pytest.raises(ValueError, match="has status"):
+        db.record_transition(draft_id, "approved", "published", actor="owner")
